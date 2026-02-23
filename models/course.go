@@ -9,6 +9,10 @@ type Course struct {
 	Price float64 `json:"price"`
 }
 
+func (Course) TableName() string {
+	return "courses"
+}
+
 var Courses = []Course{
 	{ID: 1, Title: "Go Programlama", Price: 299.0},
 	{ID: 2, Title: "Dart ve Flutter", Price: 150.0},

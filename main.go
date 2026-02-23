@@ -5,6 +5,9 @@ import (
 	"CourseManagement/repository"
 	"encoding/json"
 	"fmt"
+	"github.com/gofiber/fiber/v3"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 	"net/http"
 	"strconv"
 )
@@ -35,18 +38,16 @@ func (h *CourseHandler) GetCourseByID(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "Course not found", http.StatusNotFound)
 }
 
-func (h *CourseHandler) createCourse(w http.ResponseWriter, r *http.Request) {
+func (h *CourseHandler) createCourse(c fiber.Ctx) error {
+	course := new(models.Course)
 
-	if r.Method != "POST" {
-		http.Error(w, "Invalid request method", http.StatusMethodNotAllowed)
-		return
+	if err := c.Bind().Body(course); err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "Veri okunamadı", "err": err})
 	}
-	w.Header().Set("Content-Type", "application/json")
-	var course models.Course
-	json.NewDecoder(r.Body).Decode(&course)
-	h.store.Add(course)
+	h.store.Add(*course)
 	h.notificationChan <- course.Title
-	json.NewEncoder(w).Encode(course)
+
+	return c.Status(201).JSON(course)
 }
 func loggerMiddleWare(next http.HandlerFunc) http.HandlerFunc {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -60,7 +61,7 @@ func loggerMiddleWare(next http.HandlerFunc) http.HandlerFunc {
 }
 func emailWorker(c chan string) {
 	for msg := range c {
-		fmt.Printf("Arka plan işlemi: %s için e-posta gönderiliyor...\n", msg)
+		fmt.Printf("Background Service...\n", msg)
 	}
 }
 
@@ -75,13 +76,17 @@ func authMiddleWare(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func main() {
-	store := &repository.InMemoryStore{}
+	db, err := gorm.Open(sqlite.Open("courses.db"), &gorm.Config{})
+	if err != nil {
+		panic("Veritabanına bağlanılamadı!")
+	}
+	db.AutoMigrate(&models.Course{})
+	store := &repository.SQLiteStore{DB: db}
 	nChan := make(chan string)
 	handler := &CourseHandler{store: store, notificationChan: nChan}
 	go emailWorker(nChan)
-	http.HandleFunc("/courses", loggerMiddleWare(handler.GetCourses))
-	http.HandleFunc("/course-detail", loggerMiddleWare(handler.GetCourseByID))
-	http.HandleFunc("/create-course", authMiddleWare(handler.createCourse))
-	fmt.Println("Sunucu 8080 portunda başlıyor...")
-	http.ListenAndServe(":8080", nil)
+	app := fiber.New()
+	app.Get("/courses", handler.GetCourses)
+	app.Post("/create-course", handler.createCourse)
+	app.Listen(":8080")
 }
